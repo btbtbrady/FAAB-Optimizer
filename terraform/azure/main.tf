@@ -149,4 +149,78 @@ resource "random_password" "sql" {
 }
 
 resource "azurerm_mssql_server" "sql" {
-  count                        =
+  count                        = var.enable_sql ? 1 : 0
+  name                         = "sql-${local.name}-${local.suffix}"
+  location                     = azurerm_resource_group.rg.location
+  resource_group_name          = azurerm_resource_group.rg.name
+  version                      = "12.0"
+  administrator_login          = "sqladmin${var.environment}"
+  administrator_login_password = random_password.sql[0].result
+  minimum_tls_version          = "1.2"
+  tags                         = local.tags
+}
+
+resource "azurerm_mssql_database" "sqldb" {
+  count       = var.enable_sql ? 1 : 0
+  name        = "sqldb-${local.name}"
+  server_id   = azurerm_mssql_server.sql[0].id
+  sku_name    = "Basic"
+  max_size_gb = 2
+  tags        = local.tags
+}
+
+# 0.0.0.0 to 0.0.0.0 is Azure's special rule meaning "allow Azure services",
+# which lets the web app reach the database.
+resource "azurerm_mssql_firewall_rule" "allow_azure" {
+  count            = var.enable_sql ? 1 : 0
+  name             = "AllowAzureServices"
+  server_id        = azurerm_mssql_server.sql[0].id
+  start_ip_address = "0.0.0.0"
+  end_ip_address   = "0.0.0.0"
+}
+
+# ---------------------------------------------------------------------------
+# OPTIONAL: PostgreSQL flexible server (psql + psqldb). enable_postgres = true.
+# ---------------------------------------------------------------------------
+
+resource "random_password" "psql" {
+  count   = var.enable_postgres ? 1 : 0
+  length  = 24
+  special = false
+}
+
+resource "azurerm_postgresql_flexible_server" "psql" {
+  count                         = var.enable_postgres ? 1 : 0
+  name                          = "psql-${local.name}-${local.suffix}"
+  location                      = azurerm_resource_group.rg.location
+  resource_group_name           = azurerm_resource_group.rg.name
+  version                       = "16"
+  sku_name                      = "B_Standard_B1ms"
+  storage_mb                    = 32768
+  administrator_login           = "psqladmin"
+  administrator_password        = random_password.psql[0].result
+  public_network_access_enabled = true
+  tags                          = local.tags
+
+  # Azure picks an availability zone if we don't. Ignoring it stops
+  # Terraform from trying to "fix" the zone on every plan.
+  lifecycle {
+    ignore_changes = [zone]
+  }
+}
+
+resource "azurerm_postgresql_flexible_server_database" "psqldb" {
+  count     = var.enable_postgres ? 1 : 0
+  name      = "appdb"
+  server_id = azurerm_postgresql_flexible_server.psql[0].id
+  charset   = "UTF8"
+  collation = "en_US.utf8"
+}
+
+resource "azurerm_postgresql_flexible_server_firewall_rule" "allow_azure" {
+  count            = var.enable_postgres ? 1 : 0
+  name             = "AllowAzureServices"
+  server_id        = azurerm_postgresql_flexible_server.psql[0].id
+  start_ip_address = "0.0.0.0"
+  end_ip_address   = "0.0.0.0"
+}
